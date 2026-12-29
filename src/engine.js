@@ -350,6 +350,15 @@ export function reduceState(state, action) {
       };
       return { ...next, messages: [...next.messages, message, assistant] };
     }
+    case "SUPPORT_RESULT":
+      return applySupportResult(state, action.id, action.payload);
+    case "SUPPORT_FALLBACK": {
+      const index = state.messages.findIndex((message) => message.id === `${action.id}-reply`);
+      if (index < 0) return state;
+      const messages = state.messages.slice();
+      messages[index] = { ...messages[index], fallback: true };
+      return { ...state, messages };
+    }
     case "PREPARE":
       if (state.pending) return state;
       return {
@@ -415,6 +424,24 @@ export function reduceState(state, action) {
       return state;
   }
 }
+export function applySupportResult(state, messageId, response) {
+  const index = state.messages.findIndex((message) => message.id === `${messageId}-reply`);
+  if (index < 0) return state;
+  const current = state.messages[index];
+  if (current.route === "ticket" || current.route === "human") return state;
+  const { result, model } = response;
+  if (!result || typeof result.answer !== "string" || !Array.isArray(result.sources)) return state;
+  if ((result.intent === "ticket" || result.intent === "human") && current.route !== result.intent) return state;
+  const citations = result.sources.map((id) => {
+    if (id === "orders") return { id, title: "Sample orders" };
+    const doc = KB.find((entry) => entry.id === id);
+    return doc ? { id, title: doc.title } : null;
+  }).filter(Boolean);
+  const messages = state.messages.slice();
+  messages[index] = { ...current, text: result.answer, citations, route: result.intent, intent: { intent: result.intent, model }, model, fallback: false };
+  return { ...state, messages };
+}
+
 export function createTicketDraft(subject, orderId = "") {
   return {
     subject: subject.trim() || "Customer needs help",

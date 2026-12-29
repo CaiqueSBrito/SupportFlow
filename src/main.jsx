@@ -28,6 +28,9 @@ function App() {
   const [orderId, setOrderId] = useState("");
   const [showRefs, setShowRefs] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
+  const [requesting, setRequesting] = useState(false);
+  const requestRef = useRef(null);
+  const supportUrl = import.meta.env.VITE_AI_URL;
   const bottom = useRef(null);
   useEffect(() => {
     localStorage.setItem(STORE, JSON.stringify({ ...state, pending: null }));
@@ -35,11 +38,39 @@ function App() {
   useEffect(() => {
     const chat = bottom.current?.parentElement;
     if (chat) chat.scrollTop = chat.scrollHeight;
-  }, [state.messages, state.activeTab]);
-  function send(text = input) {
-    if (!text.trim() || state.pending) return;
-    dispatch({ type: "ASK", text, id: crypto.randomUUID() });
+  }, [state.messages, state.activeTab, state.pending]);
+  async function send(text = input) {
+    const question = text.trim();
+    if (!question || state.pending || requestRef.current) return;
+    const id = crypto.randomUUID();
+    dispatch({ type: "ASK", text: question, id });
     setInput("");
+    if (!supportUrl) return;
+    requestRef.current = id;
+    setRequesting(true);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 25000);
+    try {
+      const response = await fetch(supportUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ task: "support", question: question.slice(0, 600) }),
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(`Support request failed (${response.status})`);
+      const payload = await response.json();
+      const intents = ["shipping", "returns", "care", "product", "order", "ticket", "human", "hours", "unknown"];
+      if (!payload?.result || typeof payload.result.answer !== "string" || !Array.isArray(payload.result.sources) || !intents.includes(payload.result.intent) || typeof payload.model !== "string") {
+        throw new Error("Invalid support response");
+      }
+      if (requestRef.current === id) dispatch({ type: "SUPPORT_RESULT", id, payload });
+    } catch {
+      if (requestRef.current === id) dispatch({ type: "SUPPORT_FALLBACK", id });
+    } finally {
+      clearTimeout(timeout);
+      if (requestRef.current === id) requestRef.current = null;
+      setRequesting(false);
+    }
   }
   function prepTicket() {
     const token = crypto.randomUUID();
@@ -112,9 +143,9 @@ function App() {
           <div className="rail-label">DEMO CONTEXT</div>
           <div className="context-box">
             <span className="context-dot" />
-            Local assistant
+            {supportUrl ? "Gemini 2.5 Flash Lite" : "Local assistant"}
             <span className="context-sub">
-              Naive Bayes · retrieval grounded
+              {supportUrl ? "OpenRouter · local fallback" : "Naive Bayes · retrieval grounded"}
             </span>
           </div>
           <div className="rail-foot">
@@ -223,15 +254,19 @@ function App() {
                           <div className="intent-line">
                             <span>ROUTE</span>
                             <b>{m.route ?? m.intent.intent}</b>
-                            <span className="confidence">
-                              {m.intent.intent} ·{" "}
-                              {Math.round(m.intent.confidence * 100)}%
-                            </span>
-                            <span className="model-label">
-                              model prediction
-                            </span>
+                            {m.model ? (
+                              <span className="model-label">Model: {m.model}</span>
+                            ) : (
+                              <>
+                                <span className="confidence">
+                                  {m.intent.intent} · {Math.round(m.intent.confidence * 100)}%
+                                </span>
+                                <span className="model-label">local prediction</span>
+                              </>
+                            )}
                           </div>
                         )}
+                        {m.fallback && <div className="fallback-note">Local fallback · hosted assistant unavailable</div>}
                         {m.citations?.length > 0 && (
                           <div className="citation-wrap">
                             <span className="citation-label">GROUNDED IN</span>
@@ -330,11 +365,16 @@ function App() {
                     </button>
                   </form>
                 )}
+                <div className="privacy-notice">
+                  {supportUrl
+                    ? <>Hosted support is on. Messages you send are sent to OpenRouter for AI processing. Don’t include personal, payment, or sensitive information.{requesting && " · Getting a hosted answer…"}</>
+                    : <>Messages stay in this browser. <a href="https://caiquesbrito-ai.higgsfield.app/SupportFlow/">Chat with Gemini instead (sign in)</a></>}
+                </div>
                 <div className="composer">
                   <div className="composer-line">
                     <input
-                      maxLength={500}
-                      disabled={!!state.pending}
+                      maxLength={600}
+                      disabled={!!state.pending || requesting}
                       aria-label="Message support"
                       placeholder="Write a message…"
                       value={input}
@@ -349,7 +389,7 @@ function App() {
                       aria-label="Send message"
                       className="send-btn"
                       onClick={() => send(input)}
-                      disabled={!!state.pending || !input.trim()}
+                      disabled={!!state.pending || requesting || !input.trim()}
                     >
                       ↑
                     </button>
@@ -444,13 +484,14 @@ function App() {
                   <div className="pipeline">
                     <span>Message</span>
                     <i>→</i>
-                    <span>Naive Bayes</span>
+                    <span>{supportUrl ? "OpenRouter" : "Naive Bayes"}</span>
                     <i>→</i>
-                    <span>RAG</span>
+                    <span>Grounded reply</span>
                   </div>
                   <p>
-                    Intent confidence is visible on replies. Retrieved knowledge
-                    appears as a citation; no hosted model or API is called.
+                    {supportUrl
+                      ? "Hosted model replies are grounded in store support data, with the serving model shown on each answer."
+                      : "Local mode uses the demo classifier and retrieval. No hosted model or API is called."}
                   </p>
                   <button onClick={() => setShowRefs(true)}>
                     Inspect source documents <span>↗</span>
@@ -569,7 +610,7 @@ function App() {
               project
             </span>
             <span>
-              Local-first <i>·</i> No API keys <i>·</i> Synthetic sample data
+              {supportUrl ? "Hosted AI · OpenRouter · Synthetic sample data" : "Local mode · No API keys · Synthetic sample data"}
             </span>
           </footer>
         </main>

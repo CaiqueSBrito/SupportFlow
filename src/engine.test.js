@@ -7,6 +7,7 @@ import {
   createInitialState,
   findOrder,
   createTicketDraft,
+  applySupportResult,
 } from "./engine.js";
 
 test("trained Naive Bayes classifies representative local requests with confidence", () => {
@@ -124,6 +125,44 @@ test("specific SKU requests narrow the catalog response and cite the catalog", (
     ["catalog"],
   );
 });
+test("hosted support cannot bypass local ticket or handoff confirmation", () => {
+  for (const [text, intent] of [
+    ["open a support ticket", "ticket"],
+    ["talk to a person", "human"],
+  ]) {
+    const state = reduceState(createInitialState(), { type: "ASK", text, id: intent });
+    const reply = state.messages.at(-1);
+    const updated = applySupportResult(state, intent, {
+      model: "served-model",
+      result: { intent, answer: "Done, I opened it.", sources: [] },
+    });
+    assert.equal(updated.messages.at(-1), reply);
+    assert.ok(state.pending);
+    assert.equal(state.tickets.length + state.handoffs.length, 0);
+  }
+});
+test("hosted intent cannot turn an ordinary reply into an unconfirmed action", () => {
+  const state = reduceState(createInitialState(), { type: "ASK", text: "return window", id: "safe" });
+  const updated = applySupportResult(state, "safe", {
+    model: "served-model",
+    result: { intent: "ticket", answer: "Ticket opened.", sources: [] },
+  });
+  assert.equal(updated.messages.at(-1), state.messages.at(-1));
+  assert.equal(updated.pending, null);
+});
+
+test("hosted support reply uses only known source citations and actual model", () => {
+  const state = reduceState(createInitialState(), { type: "ASK", text: "return window", id: "return" });
+  const updated = applySupportResult(state, "return", {
+    model: "google/gemini-2.5-flash-lite",
+    result: { intent: "returns", answer: "Grounded answer.", sources: ["returns", "invented", "orders"] },
+  });
+  const reply = updated.messages.at(-1);
+  assert.equal(reply.text, "Grounded answer.");
+  assert.equal(reply.model, "google/gemini-2.5-flash-lite");
+  assert.deepEqual(reply.citations.map((source) => source.id), ["returns", "orders"]);
+});
+
 test("direct human request prepares a pending handoff without writing until confirmed", () => {
   let state = reduceState(createInitialState(), {
     type: "ASK",
