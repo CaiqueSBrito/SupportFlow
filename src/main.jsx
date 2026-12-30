@@ -31,13 +31,20 @@ function App() {
   const [requesting, setRequesting] = useState(false);
   const requestRef = useRef(null);
   const supportUrl = import.meta.env.VITE_AI_URL;
-  const bottom = useRef(null);
+  const transcript = useRef(null);
   useEffect(() => {
     localStorage.setItem(STORE, JSON.stringify({ ...state, pending: null }));
   }, [state]);
   useEffect(() => {
-    const chat = bottom.current?.parentElement;
-    if (chat) chat.scrollTop = chat.scrollHeight;
+    const chat = transcript.current;
+    if (!chat) return;
+    const followLatest = () => {
+      chat.scrollTop = chat.scrollHeight;
+    };
+    followLatest();
+    const observer = new ResizeObserver(followLatest);
+    observer.observe(chat);
+    return () => observer.disconnect();
   }, [state.messages, state.activeTab, state.pending]);
   async function send(text = input) {
     const question = text.trim();
@@ -54,16 +61,37 @@ function App() {
       const response = await fetch(supportUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ task: "support", question: question.slice(0, 600) }),
+        body: JSON.stringify({
+          task: "support",
+          question: question.slice(0, 600),
+        }),
         signal: controller.signal,
       });
-      if (!response.ok) throw new Error(`Support request failed (${response.status})`);
+      if (!response.ok)
+        throw new Error(`Support request failed (${response.status})`);
       const payload = await response.json();
-      const intents = ["shipping", "returns", "care", "product", "order", "ticket", "human", "hours", "unknown"];
-      if (!payload?.result || typeof payload.result.answer !== "string" || !Array.isArray(payload.result.sources) || !intents.includes(payload.result.intent) || typeof payload.model !== "string") {
+      const intents = [
+        "shipping",
+        "returns",
+        "care",
+        "product",
+        "order",
+        "ticket",
+        "human",
+        "hours",
+        "unknown",
+      ];
+      if (
+        !payload?.result ||
+        typeof payload.result.answer !== "string" ||
+        !Array.isArray(payload.result.sources) ||
+        !intents.includes(payload.result.intent) ||
+        typeof payload.model !== "string"
+      ) {
         throw new Error("Invalid support response");
       }
-      if (requestRef.current === id) dispatch({ type: "SUPPORT_RESULT", id, payload });
+      if (requestRef.current === id)
+        dispatch({ type: "SUPPORT_RESULT", id, payload });
     } catch {
       if (requestRef.current === id) dispatch({ type: "SUPPORT_FALLBACK", id });
     } finally {
@@ -104,15 +132,34 @@ function App() {
           href="#home"
           aria-label="Hearth and Harbor SupportFlow home"
         >
-          <span className="mark">h</span>
+          <span className="mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <path
+                d="M4 12.2c0-4.5 3.5-8.2 8-8.2s8 3.7 8 8.2c0 3-2 5.4-4.6 5.4-1.6 0-2.6-.9-2.6-2.2 0-1.5 1.1-2.6 2.6-2.6 1 0 1.7.4 2.3 1.1M4.5 15.5c1.2 1.6 2.8 2.5 4.5 2.5 1.6 0 2.7-.9 2.7-2.3 0-1.1-.9-1.8-2-1.8-1.6 0-2.7 1.2-2.7 2.8 0 1.2.9 2.3 2.3 3.1"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
+            </svg>
+          </span>
           <span>
             hearth<span className="amp">&</span>harbor <i>/</i>{" "}
             <b>supportflow</b>
           </span>
         </a>
         <div className="top-status">
-          <span className="live-dot" /> Demo workspace{" "}
+          <span className="live-dot" />
+          <span className="workspace-label">Demo workspace</span>
           <span className="divider" /> Synthetic data
+          <span className="divider source-divider" />
+          <a
+            className="source-link"
+            href="https://github.com/caiquesbrito/SupportFlow"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Source <span aria-hidden="true">↗</span>
+          </a>
         </div>
       </header>
       <div className="layout">
@@ -145,7 +192,9 @@ function App() {
             <span className="context-dot" />
             {supportUrl ? "Gemini 2.5 Flash Lite" : "Local assistant"}
             <span className="context-sub">
-              {supportUrl ? "OpenRouter · local fallback" : "Naive Bayes · retrieval grounded"}
+              {supportUrl
+                ? "OpenRouter · local fallback"
+                : "Naive Bayes · retrieval grounded"}
             </span>
           </div>
           <div className="rail-foot">
@@ -178,14 +227,14 @@ function App() {
               </div>
               <h1>
                 {state.activeTab === "conversation"
-                  ? "A little help, right away."
+                  ? "Support inbox"
                   : state.activeTab === "tickets"
-                    ? "Support tickets."
-                    : "Operator handoffs."}
+                    ? "Support tickets"
+                    : "Handoff queue"}
               </h1>
               <p>
                 {state.activeTab === "conversation"
-                  ? "Ask about orders, products, or store policies. Inspect the sources behind each lookup."
+                  ? "Resolve the customer’s question with the order and policy details at hand."
                   : state.activeTab === "tickets"
                     ? "Tickets opened in this browser session."
                     : "A clear queue of customers waiting for a person."}
@@ -224,7 +273,12 @@ function App() {
                     <i /> Available
                   </span>
                 </div>
-                <div className="chat-scroll">
+                <div
+                  className="chat-scroll"
+                  ref={transcript}
+                  role="log"
+                  aria-label="Messages"
+                >
                   <div className="day-divider">
                     <span>Today · demo session</span>
                   </div>
@@ -255,18 +309,27 @@ function App() {
                             <span>ROUTE</span>
                             <b>{m.route ?? m.intent.intent}</b>
                             {m.model ? (
-                              <span className="model-label">Model: {m.model}</span>
+                              <span className="model-label">
+                                Model: {m.model}
+                              </span>
                             ) : (
                               <>
                                 <span className="confidence">
-                                  {m.intent.intent} · {Math.round(m.intent.confidence * 100)}%
+                                  {m.intent.intent} ·{" "}
+                                  {Math.round(m.intent.confidence * 100)}%
                                 </span>
-                                <span className="model-label">local prediction</span>
+                                <span className="model-label">
+                                  local prediction
+                                </span>
                               </>
                             )}
                           </div>
                         )}
-                        {m.fallback && <div className="fallback-note">Local fallback · hosted assistant unavailable</div>}
+                        {m.fallback && (
+                          <div className="fallback-note">
+                            Local fallback · hosted assistant unavailable
+                          </div>
+                        )}
                         {m.citations?.length > 0 && (
                           <div className="citation-wrap">
                             <span className="citation-label">GROUNDED IN</span>
@@ -280,7 +343,6 @@ function App() {
                       </div>
                     </article>
                   ))}
-                  <div ref={bottom} />
                 </div>
                 {state.pending && (
                   <div className="confirm-box">
@@ -366,9 +428,21 @@ function App() {
                   </form>
                 )}
                 <div className="privacy-notice">
-                  {supportUrl
-                    ? <>Hosted support is on. Messages you send are sent to OpenRouter for AI processing. Don’t include personal, payment, or sensitive information.{requesting && " · Getting a hosted answer…"}</>
-                    : <>Messages stay in this browser. <a href="https://caiquesbrito-ai.higgsfield.app/SupportFlow/">Chat with Gemini instead (sign in)</a></>}
+                  {supportUrl ? (
+                    <>
+                      Hosted support is on. Messages you send are sent to
+                      OpenRouter for AI processing. Don’t include personal,
+                      payment, or sensitive information.
+                      {requesting && " · Getting a hosted answer…"}
+                    </>
+                  ) : (
+                    <>
+                      Messages stay in this browser.{" "}
+                      <a href="https://caiquesbrito-ai.higgsfield.app/SupportFlow/">
+                        Chat with Gemini instead (sign in)
+                      </a>
+                    </>
+                  )}
                 </div>
                 <div className="composer">
                   <div className="composer-line">
@@ -610,7 +684,9 @@ function App() {
               project
             </span>
             <span>
-              {supportUrl ? "Hosted AI · OpenRouter · Synthetic sample data" : "Local mode · No API keys · Synthetic sample data"}
+              {supportUrl
+                ? "Hosted AI · OpenRouter · Synthetic sample data"
+                : "Local mode · No API keys · Synthetic sample data"}
             </span>
           </footer>
         </main>
