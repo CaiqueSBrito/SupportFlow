@@ -48,7 +48,8 @@ The build is written to `dist/` and can be served as a static site. Set `VITE_AI
 
 - All store, order, and support records are invented demonstration content. Do not enter real personal, payment, or customer information.
 - Conversation and confirmed demo records remain in the current browser's local storage. When hosted support is enabled, each message you send is transmitted to the configured endpoint and forwarded to OpenRouter for AI processing. Do not enter real personal, payment, or sensitive information. The browser does not receive an OpenRouter API key.
-- The support service has its own server-side copy of the synthetic KB, products, and sample orders. The model is grounded in that data; hosted responses are not guaranteed to be correct.
+- The support service has its own server-side copy of the synthetic KB, products, and sample orders. Server code selects the facts before inference: policies and products are public, and at most one order is added, only when the message contains its exact ID. A prompt asking for every order cannot reveal records the model never received. Hosted responses are not guaranteed to be correct.
+- Knowing an order ID is enough to look it up. The demo has no customer accounts, so a real store would also need to check that the order belongs to the signed-in customer.
 - Order lookup is limited to three hard-coded sample orders. Product inventory, prices, fulfillment events, and return processing are not live.
 - Local classification is trained on a tiny authored corpus, and local retrieval is lexical rather than semantic. Local confidence is not a guarantee; ambiguous requests should be clarified or handed to a person.
 - Ticket and handoff records exist only in the browser demo. A “handoff” does not alert or contact a real support operator.
